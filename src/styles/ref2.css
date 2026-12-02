@@ -560,8 +560,6 @@
 }
 /* Screen keeps the original paper frame; the print copy never mutates the editable card. */
 #print-settings label,.ref2-print-settings label{display:inline-flex;align-items:center;gap:5px;margin:6px 18px 6px 0}
-.owned-magic-row{display:flex;align-items:center;gap:6px;justify-content:flex-start;flex-wrap:wrap;margin:3px 0;font:11px Arial,sans-serif}
-.owned-magic-row input{max-width:42px;text-align:center;border-bottom:1px solid var(--ref2-rule)!important}
 #ref2-print-output{display:none}
 @media print{
  body:has(#ref2-print-output)>:not(#ref2-print-output){display:none!important}
@@ -723,3 +721,11 @@
  html .ref2-workspace .ref2-tabs.character-page-tabs :is(button,a):is(:hover,[aria-pressed=true]){color:var(--ink);border-bottom-color:var(--wine)}
  @media(max-width:700px){.character-toolbar-record,.character-toolbar-paper{flex-wrap:wrap}}
 }
+.owned-magic-row{display:block;margin:.45rem 0;padding:.45rem .6rem;border-inline-start:2px solid var(--ref2-rule);font:inherit;font-size:.83rem;color:inherit}
+.owned-magic-header,.owned-magic-controls{display:flex;align-items:center;gap:.3rem .65rem;flex-wrap:wrap}
+.owned-magic-header a{font-weight:bold;margin-inline-end:auto}
+.owned-magic-header button{border:0;background:transparent;color:inherit;text-decoration:underline;padding:.15rem .25rem;min-height:1.6rem;cursor:pointer}
+.owned-magic-controls label{display:inline-flex;align-items:center;gap:.25rem;white-space:nowrap}
+.owned-magic-controls input[type=number]{max-width:5em}
+.owned-magic-controls input[type=text]{max-width:10em}
+.owned-magic-note{display:block;margin-top:.3rem;line-height:1.45}

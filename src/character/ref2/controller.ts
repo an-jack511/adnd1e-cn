@@ -12,7 +12,7 @@ import { itemIndex as items } from '../../data/public/item-index';
 import { spells } from '../../data/public/spell-index';
 import spellbookCatalog from '../../data/character-spellbooks.json';
 import { abilityAdjustment } from '../../rules-engine/abilities';
-import { checkEligibility, checkEquipment, computeArmorClass, computeEncumbrance, computeMovement, type Ability } from '../../rules-engine/character';
+import { checkEligibility, checkEquipment, computeArmorClass, computeEncumbrance, computeMovement, weightPounds, type Ability } from '../../rules-engine/character';
 import { blankCard, blankRow, collectionNames, normalizeCard, selectPrepared, selectInventory, type Card, type CollectionName, type Row } from './model';
 import {fillWeapon,selectWeapons,weaponWithBase,enhancement} from './weapons';
 import {updateCardSpellSlots} from './spell-capacity';
@@ -20,6 +20,9 @@ import {updateCardSpellSlots} from './spell-capacity';
 import {acceptsItem,type ItemRole} from './item-roles';
 import {automateSaves,combatProfile,generated,strengthScore,abilityBonus} from './automation';
 import {resolveItem,syncEquipped,carriedItems,selectAmmunition,syncSpellbookGear} from './inventory';
+import {magicItemProfile,magicVariant,ringId,cloakId} from '../../utils/magic-item-profile';
+import {magicAutoEffect,magicPrintLines,magicWeight,ownedMagic,removeOwnedMagic} from './magic-inventory';
+import {withOrdinaryWeight} from '../../utils/item-weight';
 import {monkCombat} from './monk';
 import {proficiencyBudget,combatProficiencyAdjustment} from './proficiencies';
 import {selectReferences} from './references';
@@ -171,7 +174,7 @@ function update(editSource='') {
   document.querySelector('#ac-breakdown')!.textContent=ac.components.map(part=>`${part.label} ${part.value}`).join('；')+'。'+ac.notes.join(' ');
   const weaponItems=card.rows.weapons.map(row=>items.find(item=>item.id===row.values.name)).filter(Boolean) as typeof items;
   if(syncSpellbookGear(card))renderRows('gear');
-  const encumbrance=computeEncumbrance(carriedItems(card,items).map(entry=>({...entry,item:weaponWithBase(entry.item,items)})));
+  const encumbrance=computeEncumbrance(carriedItems(card,items));
   const race=races.find(race=>race.id===value('race'));
   if(race){for(const [key,text] of [['languages',race.languages],['senses',race.abilities.filter(a=>/视觉|视力/.test(a)).join('；')],['detections',race.detection],['resistances',race.savingThrows],['special_abilities',race.abilities.join('；')]] as const){generated(card.fields,key,text);set(key,String(card.fields[key]??''));}}
   const coins=['gp','sp','cp','ep','pp','dl_steel'].reduce((sum,denom)=>sum+Math.max(0,Number(value(`coins_${denom}`))||0),0)+Math.max(0,Number(value('coins_other_count'))||0);
@@ -228,18 +231,25 @@ function update(editSource='') {
 
 function startingMoneyDice(classId:string){return ({cleric:'3d6×10 gp',fighter:'5d4×10 gp',paladin:'5d4×10 gp（按战士类别）',ranger:'5d4×10 gp（按战士类别）','magic-user':'2d4×10 gp',illusionist:'2d4×10 gp（按魔法师类别）',thief:'2d6×10 gp',monk:'5d4 gp'} as Record<string,string>)[classId]??'按职业原表掷骰（此职业未映射）';}
 type MagicAdjustments=Record<Ability,number>&{ac:number;save:number;hit:number;damage:number;strengthOverride:string};
-function magicItemEffectsFor(item:typeof items[number]){return ['magic-ring-of-protection','magic-cloak-of-protection','magic-gauntlets-of-dexterity','magic-gauntlets-of-ogre-power','dragon-117-magic-item-ring-of-the-bards'].includes(item.id);}
 function travelBookSpellIds(entry:any){const raw=Array.isArray(entry.spells)?entry.spells:String(entry.spells||'').split(/[，,、\s]+/);return raw.map((token:string)=>spells.find(spell=>spell.id===token||spell.nameZh===token||spell.nameEn.toLowerCase()===token.toLowerCase())?.id).filter(Boolean) as string[];}
 function spellbookSummary(raw:unknown){try{const data=JSON.parse(String(raw||'{}'));const books=(data.books||[]).map((entry:any)=>{const book=(spellbookCatalog as {id:string;code:string;title:string}[]).find(candidate=>candidate.id===entry.id),levels=Object.entries(entry.levels||{}).filter(([,v]:[string,any])=>Number(v.chosen||v.adventure||0)||(v.spellIds||[]).length).map(([level,v]:[string,any])=>`${level}环 自选${v.chosen??0}/冒险${v.adventure??0}`);return `${book?.code||entry.id}${levels.length?`：${levels.join('、')}`:''}`;});const travel=(data.travel||[]).map((entry:any)=>`${entry.name||'未命名旅行书'}（${travelBookSpellIds(entry).length}种）`);return books.length||travel.length?`${books.join('； ')}${travel.length?`；旅行书：${travel.join('、')}`:''}`:'暂无记录。';}catch{return '法术书记录无法读取。';}}
 function magicItemAdjustments(card:Card,dexterity:number,classId:string):MagicAdjustments{
  const result:MagicAdjustments={STR:0,INT:0,WIS:0,DEX:0,CON:0,CHA:0,ac:0,save:0,hit:0,damage:0,strengthOverride:''};
- for(const row of card.rows.gear){const item=items.find(entry=>entry.id===row.values.itemId);if(!item||Number(row.values.quantity||1)<=0||magicItemEffectsFor(item)&&row.values.magic_effect_active==='0')continue;
-  if(['magic-ring-of-protection','magic-cloak-of-protection'].includes(item.id)){
-   const fixed=(item.nameEn+' '+item.nameZh).match(/(?:ring|cloak) of protection\s*\+\s*([1-5])|防护(?:戒指|斗篷)[^+]{0,10}\+\s*([1-5])/i),bonus=Number(fixed?.[1]||fixed?.[2]||row.values.protection_bonus)||0;result.ac+=bonus;result.save+=bonus;
+ const armor=selectedArmor('armor_item'),shield=value('shield_item').trim(),armorName=value('armor_item').trim();
+ let ring:readonly [number,number]=[0,0];
+ for(const {item,row} of ownedMagic(card,items)){
+  if(Number(row.values.quantity||1)<=0||row.values.magic_effect_active==='0')continue;
+  if(item.id===ringId||item.id===cloakId){
+   const protection=magicVariant(item,row.values)?.protection;
+   const legacy=Number(row.values.protection_bonus);
+   const [ac,save]=protection??(!row.values.magic_variant&&[1,2,3,4,5].includes(legacy)?[legacy,legacy]:[0,0]);
+   if(item.id===ringId){if(ac>ring[0]||(ac===ring[0]&&save>ring[1]))ring=[ac,save];}
+   else if(!shield&&(!armorName||/^无(?:甲|护甲)?$/.test(armorName)||armor?.id==='leather-armor')){result.ac+=ac;result.save+=save;}
   }else if(item.id==='dragon-117-magic-item-ring-of-the-bards'){result.ac+=2;result.save+=classId==='bard'?4:2;}
   else if(item.id==='magic-gauntlets-of-dexterity')result.DEX+=dexterity<=6?4:dexterity<=13?2:1;
   else if(item.id==='magic-gauntlets-of-ogre-power'){result.strengthOverride='18/00';result.hit+=3;result.damage+=6;}
  }
+ result.ac+=armor&&itemSelectionKind(armor)==='magic'?0:ring[0];result.save+=ring[1];
  return result;
 }
 
@@ -425,27 +435,65 @@ window.addEventListener('message',event=>{
 let magicSignature='';
 function renderOwnedMagic(){
  const container=document.querySelector('#owned-magic-items');if(!container)return;
- const owned=card.rows.gear.flatMap(row=>{const item=items.find(item=>item.id===row.values.itemId);return item?.category==='魔法物品'?[{item,row}]:[];});
- const signature=JSON.stringify(owned.map(({row})=>[row.id,row.values]));if(signature===magicSignature)return;magicSignature=signature;
- container.replaceChildren(...owned.map(({item,row})=>{
-  const line=document.createElement('div');line.className='owned-magic-row';
-  const link=document.createElement('a');link.href=`/equipment/${item.id}/`;link.textContent=cardName(item.nameZh);
-  const count=document.createElement('input');count.type='number';count.min='0';count.value=row.values.quantity||'1';count.setAttribute('aria-label',`${item.nameZh}数量`);count.addEventListener('change',()=>{row.values.quantity=String(Math.max(0,Number(count.value)||0));update();modified();});line.append(link,count);
-  if(magicItemEffectsFor(item)){
-   if(!row.values.magic_effect_active)row.values.magic_effect_active='1';
-   const active=document.createElement('label');active.className='magic-effect-toggle';const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=row.values.magic_effect_active!=='0';checkbox.setAttribute('aria-label',`${item.nameZh}效果生效`);checkbox.addEventListener('change',()=>{row.values.magic_effect_active=checkbox.checked?'1':'0';magicSignature='';update();modified();});active.append(checkbox,document.createTextNode('生效'));line.append(active);
+ const owned=ownedMagic(card,items);
+ const weightByRow=new Map(owned.map(({item,row})=>[row.id,magicWeight(item,row)??weightPounds(withOrdinaryWeight(item,items,card.rows.weapons.find(weapon=>resolveItem(items,weapon.values.name||'')?.id===item.id)?.values.base_weapon))]));
+ const signature=JSON.stringify(owned.map(({row})=>[row.id,row.values,weightByRow.get(row.id)]));if(signature===magicSignature)return;magicSignature=signature;
+ if(!owned.length){container.textContent='尚未选入魔法物品。';return;}
+ const previous=new Map([...container.querySelectorAll<HTMLElement>('[data-magic-row]')].map(line=>[line.dataset.magicRow,line]));
+ const lines=owned.map(({item,row})=>{
+  const name=cardName(item.nameZh), profile=magicItemProfile(item), auto=magicAutoEffect(item);
+  const line=document.createElement('article');line.className='owned-magic-row';line.dataset.magicRow=row.id;
+  const header=document.createElement('div');header.className='owned-magic-header';
+  const link=document.createElement('a');link.href=`/equipment/${item.id}/`;link.textContent=name;header.append(link);
+  const controls=document.createElement('div');controls.className='owned-magic-controls';
+  const notes=document.createElement('small');notes.className='owned-magic-note';
+  function save(key:string,next:string){collect();const current=card.rows.gear.find(entry=>entry.id===row.id);if(!current)return;current.values[key]=next;if(current.values.equippedSlot)renderRows('gear');if(key==='quantity')syncMagicAttacks();update();modified();}
+  function addControl(label:string,control:HTMLInputElement|HTMLSelectElement,key:string){
+   const wrapper=document.createElement('label');wrapper.append(label+' ',control);controls.append(wrapper);
+   control.setAttribute('aria-label',`${name} ${label}`);
+   control.addEventListener('input',event=>event.stopPropagation());
+   control.addEventListener('change',event=>{event.stopPropagation();if(control instanceof HTMLInputElement&&!control.checkValidity()){control.reportValidity();return;}save(key,control instanceof HTMLInputElement&&control.type==='checkbox'?(control.checked?'1':'0'):control.value);});
   }
-  if(['magic-ring-of-protection','magic-cloak-of-protection'].includes(item.id)){
-   const wrap=document.createElement('label');wrap.className='protection-ring-grade';wrap.textContent='防护';
-   const select=document.createElement('select');select.setAttribute('aria-label',`${item.nameZh}防护等级`);
-   for(const [level,label] of [['0','选等级'],['1','+1'],['2','+2'],['3','+3'],['4','+4'],['5','+5']]){const option=document.createElement('option');option.value=level;option.textContent=label;select.append(option);}
-   select.value=row.values.protection_bonus||'0';select.addEventListener('change',()=>{row.values.protection_bonus=select.value;magicSignature='';update();modified();});wrap.append(select);line.append(wrap);
+  function number(label:string,key:string,start:string,step='1',hint=''){
+   const input=document.createElement('input');input.type='number';input.min='0';input.step=step;input.value=start;input.placeholder=hint;addControl(label,input,key);
+  }
+  number('数量','quantity',row.values.quantity||'1');
+  if(profile.types.length){
+   const select=document.createElement('select');select.append(new Option('待确认',''));
+   for(const type of profile.types)select.append(new Option(type.label,type.id));
+   select.value=magicVariant(item,row.values)?.id??'';addControl('变体',select,'magic_variant');
+  }else if(profile.possibleVariants||row.values.magic_variant_note){
+   const input=document.createElement('input');input.type='text';input.value=row.values.magic_variant_note||'';input.placeholder='按条目记录';addControl('变体备注',input,'magic_variant_note');
+  }
+  if(profile.charged||row.values.magic_charges!==undefined)number('剩余充能','magic_charges',row.values.magic_charges||'','1','未知');
+  const pounds=weightByRow.get(row.id);
+  number('单重（磅）','magic_weight_lb',row.values.magic_weight_lb||'','any',pounds===undefined?'未列':String(pounds));
+  if(auto){const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.checked=row.values.magic_effect_active!=='0';addControl('启用效果',checkbox,'magic_effect_active');}
+  const protectionNote=item.id===ringId?'仅计算最强戒指；穿魔法护甲时只计戒指的豁免修正。':item.id===cloakId?'穿戴非皮甲或持盾时不生效。':'';
+  notes.textContent=[Number(row.values.quantity||1)===0?'数量为 0，暂不计入负重。':pounds===undefined?'未列单重：尚未计入负重，可按 DM 裁定补填。':`已计入负重：${pounds} 磅／件。`,auto?(profile.types.length&&!magicVariant(item,row.values)?`选变体后自动调整 ${auto}。`:`${row.values.magic_effect_active==='0'?'已停用':'自动调整'} ${auto}。`)+protectionNote+'其余效果请手动记录。':'未自动调整人物属性；请查阅条目并手动应用特殊效果。',profile.chargeNote].filter(Boolean).join(' ');
+  const duplicate=document.createElement('button');duplicate.type='button';duplicate.textContent='另记一件';duplicate.addEventListener('click',()=>{collect();const copy=blankRow();copy.values={...card.rows.gear.find(entry=>entry.id===row.id)?.values,quantity:'1'};delete copy.values.equippedSlot;card.rows.gear.push(copy);renderRows('gear');syncMagicAttacks();update();modified();});
+  const remove=document.createElement('button');remove.type='button';remove.textContent='删除';remove.setAttribute('aria-label',`删除 ${name}`);remove.addEventListener('click',()=>{collect();for(const slot of removeOwnedMagic(card,row,item))set(slot,'');renderRows('gear');syncMagicAttacks();update();modified();});
+  header.append(duplicate,remove);line.append(header,controls,notes);
+  const existing=previous.get(row.id);
+  const oldControls=[...existing?.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select')??[]];
+  const newControls=[...controls.querySelectorAll<HTMLInputElement|HTMLSelectElement>('input,select')];
+  if(existing&&oldControls.length===newControls.length&&oldControls.every((control,i)=>control.getAttribute('aria-label')===newControls[i].getAttribute('aria-label'))){
+   oldControls.forEach((control,i)=>{
+    const next=newControls[i];
+    if(document.activeElement!==control&&control.value!==next.value)control.value=next.value;
+    if(control instanceof HTMLInputElement&&next instanceof HTMLInputElement){control.checked=next.checked;control.placeholder=next.placeholder;}
+   });
+   existing.querySelector('.owned-magic-note')!.textContent=notes.textContent;return existing;
   }
   return line;
- }));
+ });
+ const keep=new Set(lines);
+ for(const child of [...container.childNodes])if(!keep.has(child as HTMLElement))child.remove();
+ lines.forEach((line,i)=>{if(container.children[i]!==line)container.insertBefore(line,container.children[i]??null);});
 }
+
 function syncMagicAttacks(){
- const owned=card.rows.gear.flatMap(row=>{const item=items.find(entry=>entry.id===row.values.itemId);if(item?.category!=='魔法物品'||Number(row.values.quantity||1)<=0)return[];const attackable=acceptsItem(item,'weapons')||(/攻击/.test(item.description)&&/伤害/.test(item.description)&&/权杖|手套|龙枪|拳套|棍|杖/.test(item.nameZh));if(!attackable)return[];const modes=acceptsItem(item,'weapons')&&item.weaponCombat?.handHeld&&item.weaponCombat?.missile?['handHeld','missile']:['handHeld'];return modes.map(mode=>({id:item.id,mode,item}));});
+ const owned=ownedMagic(card,items).flatMap(({row,item})=>{if(Number(row.values.quantity||1)<=0)return[];const attackable=acceptsItem(item,'weapons')||(/攻击/.test(item.description)&&/伤害/.test(item.description)&&/权杖|手套|龙枪|拳套|棍|杖/.test(item.nameZh));if(!attackable)return[];const modes=acceptsItem(item,'weapons')&&item.weaponCombat?.handHeld&&item.weaponCombat?.missile?['handHeld','missile']:['handHeld'];return modes.map(mode=>({id:item.id,mode,item}));});
  const desired=new Set(owned.map(({id,mode})=>`${id}::${mode}`));
  card.rows.weapons=card.rows.weapons.filter(row=>!row.values.magicAttackItemId||desired.has(`${row.values.magicAttackItemId}::${row.values.magicAttackMode||'handHeld'}`));
  for(const {id,mode,item} of owned){if(card.rows.weapons.some(row=>row.values.magicAttackItemId===id&&row.values.magicAttackMode===mode))continue;
@@ -468,7 +516,7 @@ window.addEventListener('message',event=>{
  if(event.origin!==location.origin||event.source!==itemFrame.contentWindow||!event.data||typeof event.data!=='object')return;
  if(event.data.type==='adnd1e-item-picker-ready')sendItems();
  if(event.data.type==='adnd1e-item-picker-cancel')itemLibrary.close();
- if(event.data.type==='adnd1e-items-selected'&&Array.isArray(event.data.ids)&&event.data.ids.every((id:unknown)=>typeof id==='string')){collect();if(itemKind==='weapons'){selectWeapons(card,event.data.ids,items);renderRows('weapons');}else if(itemKind==='ammunition'){selectAmmunition(card,event.data.ids,items);renderRows('ammunition');}else if(itemKind==='armor'||itemKind==='shield'){const item=items.find(i=>event.data.ids.includes(i.id)&&acceptsItem(i,itemKind));card.fields[itemKind+'_item_id']=item?.id??'';set(itemKind+'_item',item?cardName(item.nameZh):'');}else{selectInventory(card,event.data.ids,itemKind,items);renderRows('gear');if(itemKind==='magic')syncMagicAttacks();}update();modified();itemLibrary.close();}
+ if(event.data.type==='adnd1e-items-selected'&&Array.isArray(event.data.ids)&&event.data.ids.every((id:unknown)=>typeof id==='string')){collect();if(itemKind==='weapons'){selectWeapons(card,event.data.ids,items);renderRows('weapons');}else if(itemKind==='ammunition'){selectAmmunition(card,event.data.ids,items);renderRows('ammunition');}else if(itemKind==='armor'||itemKind==='shield'){const item=items.find(i=>event.data.ids.includes(i.id)&&acceptsItem(i,itemKind));card.fields[itemKind+'_item_id']=item?.id??'';set(itemKind+'_item',item?cardName(item.nameZh):'');}else{if(itemKind==='magic'){const selected=new Set(event.data.ids);for(const {row,item} of ownedMagic(card,items))if(!selected.has(item.id))for(const slot of removeOwnedMagic(card,row,item))set(slot,'');}selectInventory(card,event.data.ids,itemKind,items);renderRows('gear');if(itemKind==='magic')syncMagicAttacks();}update();modified();itemLibrary.close();}
 });
 
 const identityLibrary=document.querySelector<HTMLDialogElement>('#identity-library')!,identityFrame=document.querySelector<HTMLIFrameElement>('#identity-library-frame')!;
@@ -508,7 +556,7 @@ document.querySelector('#new-character')!.addEventListener('click',()=>{const ne
 document.querySelector('#load-character')!.addEventListener('click',()=>{try{const saved=readSaved().find(entry=>entry.fields.character_id===savedSelect.value);const current=saved??normalizeCard(JSON.parse(localStorage.getItem('adnd1e-character')??'null'));applyCard(current);persistWorkingCopy();refreshSaved(String(current.fields.character_id||''));notify('已加载人物卡。');}catch(error){notify(error instanceof Error?error.message:'人物卡无法读取，原记录已保留。');}});
 document.querySelector('#export-character')!.addEventListener('click',()=>{const data=collect(),blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=`${String(card.fields.name||'adnd1e-ref2-card').replace(/[<>:"/\\|?*]/g,'_')}.json`;link.click();setTimeout(()=>URL.revokeObjectURL(url),10000);notify('已导出人物卡 JSON，包含所有追加记录与准备法术。');});
 document.querySelector<HTMLInputElement>('#import-character')!.addEventListener('change',async event=>{const input=event.target as HTMLInputElement,file=input.files?.[0];if(!file)return;try{const next=normalizeCard(JSON.parse(await file.text()));if(!next.fields.character_id)next.fields.character_id=crypto.randomUUID();applyCard(next);persistWorkingCopy();dirty=true;notify('已导入人物卡。点击“保存”可存入浏览器。');}catch(error){notify(error instanceof Error?error.message:'文件无法读取；当前人物卡未改动。');}finally{input.value='';}});
-installCardPrinting(form,()=>{collect();});
+installCardPrinting(form,()=>{collect();},()=>magicPrintLines(card,items));
 function permanentNotes():Record<string,string|boolean>{
  const record=card.permanentNotes;
  if(!record||typeof record!=='object'||Array.isArray(record))return {};
@@ -549,7 +597,7 @@ function updatePermanentField(id:string,bind:string,entry:string|boolean){
  }
  modified();
 }
-installExactPrinting(form,()=>{collect();},{notes:permanentNotes,update:updatePermanentField});
+installExactPrinting(form,()=>{collect();},{notes:permanentNotes,magicItems:()=>({lines:magicPrintLines(card,items),rowIds:ownedMagic(card,items).map(({row})=>row.id)}),update:updatePermanentField});
 card=restoreWorkingCopy();applyCard(card);
 try{refreshSaved(String(card.fields.character_id||''));}catch(error){notify(error instanceof Error?error.message:'人物库无法读取，原记录已保留。');}
 window.addEventListener('pagehide',()=>{try{persistWorkingCopy();}catch{}});

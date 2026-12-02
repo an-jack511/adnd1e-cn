@@ -6,6 +6,7 @@ import { installCardStyle } from './card-style';
 type FormEntry=string|boolean;
 type EditorCallbacks={
  notes:()=>Record<string,FormEntry>;
+ magicItems:()=>{lines:string[]; rowIds:string[]};
  update:(id:string,bind:string,value:FormEntry)=>void;
 };
 
@@ -15,7 +16,8 @@ export function installExactPrinting(form:HTMLFormElement,collect:()=>void,edito
  function snapshot(){
   collect();
   const fields=Object.fromEntries([...form.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('[name]')].map(control=>[control.name,controlValue(control)]));
-  const rows=Object.fromEntries([...form.querySelectorAll<HTMLElement>('[data-repeater]')].map(section=>[section.dataset.repeater,[...section.querySelectorAll<HTMLElement>('[data-card-row]')].map(row=>({values:Object.fromEntries([...row.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('[data-cell]')].map(control=>[control.dataset.cell,controlValue(control)]))}))]));
+  const magic=editor.magicItems();
+  const rows=Object.fromEntries([...form.querySelectorAll<HTMLElement>('[data-repeater]')].map(section=>[section.dataset.repeater,[...section.querySelectorAll<HTMLElement>('[data-card-row]')].filter(row=>section.dataset.repeater!=='gear'||!magic.rowIds.includes(row.dataset.rowId!)).map(row=>({values:Object.fromEntries([...row.querySelectorAll<HTMLInputElement|HTMLSelectElement|HTMLTextAreaElement>('[data-cell]')].map(control=>[control.dataset.cell,controlValue(control)]))}))]));
   const derived=[...form.querySelectorAll('[data-derived]')].map(el=>[...el.querySelectorAll('strong')].map(el=>el.textContent||''));
   const ammunitionBoxes=[...form.querySelectorAll<HTMLInputElement>('[data-repeater="ammunition"] input[type="checkbox"]')].map(c=>c.checked);
   const preparedSpells=[...form.querySelectorAll('.prepared-spell')].map(entry=>({
@@ -25,7 +27,7 @@ export function installExactPrinting(form:HTMLFormElement,collect:()=>void,edito
    counts:[...entry.querySelectorAll<HTMLInputElement>('.prepared-controls input')].map(input=>input.value),
   }));
   const spellFields=Object.fromEntries([...form.querySelectorAll<HTMLInputElement|HTMLTextAreaElement>('[data-card-panel="spells"] [name]')].map(control=>[control.name,control.value]));
-  return {fields,rows,derived,ammunitionBoxes,preparedSpells,spellFields,permanentNotes:editor.notes()};
+  return {fields,rows,derived,ammunitionBoxes,preparedSpells,spellFields,permanentNotes:editor.notes(),magicItems:magic.lines};
  }
  function open(mode:'preview'|'print', spellsOnly=false){
   try{sessionStorage.setItem('adnd1e-ref2-print-record',JSON.stringify(snapshot()));}

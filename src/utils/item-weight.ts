@@ -47,6 +47,7 @@ export function withOrdinaryWeight(item:Item,catalog:readonly Item[],explicit=''
  const ordinary=catalog.filter(base=>!isMagicItem(base)&&!base.catalogHidden);
  const chosen=explicit ? ordinary.find(base=>base.id===explicit||base.nameZh===explicit||base.nameEn===explicit) : undefined;
  const baseId=specificModels[item.id]??counterparts.find(([pattern])=>pattern.test(subject(item.nameEn)))?.[1];
+ if(!chosen&&listed(item.weight))return item;
  const base=chosen??ordinary.find(base=>base.id===baseId);
  if(!base||!listed(base.weight))return item;
  return {...item,weight:base.weight,weightBaseItemId:base.id};

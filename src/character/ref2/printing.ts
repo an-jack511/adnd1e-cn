@@ -15,7 +15,7 @@ export function fitPrintScale(measureHeight:(scale:number)=>number,available=285
   measureHeight(low);
   return low;
 }
-export function installCardPrinting(form:HTMLFormElement,collect:()=>void){
+export function installCardPrinting(form:HTMLFormElement,collect:()=>void,magicItems:()=>string[]=()=>[]){
   let output:HTMLElement|undefined,previewStyle:HTMLStyleElement|undefined,preview=false;
   function clear(){output?.remove();output=undefined;previewStyle?.remove();previewStyle=undefined;preview=false;}
   function prepare(){
@@ -39,6 +39,8 @@ export function installCardPrinting(form:HTMLFormElement,collect:()=>void){
         const weapons=panel.querySelector<HTMLElement>('[data-repeater="weapons"]');
         if(weapons){for(const row of weapons.querySelectorAll<HTMLElement>('[data-card-row]')){const name=row.querySelector<HTMLInputElement>('[data-cell="name"]'),base=row.querySelector<HTMLInputElement>('[data-cell="base_weapon"]')?.value.trim(),mode=row.querySelector<HTMLSelectElement>('[data-cell="mode"]')?.value;if(name){const suffix=[base?`基础：${base}`:'',mode==='missile'?'投掷／射击':mode==='handHeld'?'手持':''].filter(Boolean).join(' · ');if(suffix)name.value=`${name.value}（${suffix}）`;}row.querySelector('[data-cell="base_weapon"]')?.closest('td')?.remove();row.querySelector('[data-cell="mode"]')?.closest('td')?.remove();}for(const head of weapons.querySelectorAll('th'))if(['基础武器（选填）','方式'].includes(head.textContent?.trim()||''))head.remove();}
       }
+      const owned=panel.querySelector('#owned-magic-items');
+      if(owned){const entries=magicItems();if(entries.length){const list=document.createElement('ul');for(const text of entries){const li=document.createElement('li');li.textContent=text;list.append(li);}owned.replaceChildren(list);}else owned.remove();}
       if(source.dataset.cardPanel==='back'){
         const gear=panel.querySelector<HTMLElement>('[data-repeater="gear"]');
         if(gear){for(const row of gear.querySelectorAll<HTMLElement>('[data-card-row]')){const item=row.querySelector<HTMLInputElement>('[data-cell="item"]'),quantity=row.querySelector<HTMLInputElement>('[data-cell="quantity"]')?.value.trim();if(item&&quantity&&quantity!=='1')item.value=`${item.value} ×${quantity}`;row.querySelector('[data-cell="quantity"]')?.closest('td')?.remove();}for(const head of gear.querySelectorAll('th'))if(head.textContent?.trim()==='数量')head.remove();}

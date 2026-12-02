@@ -18,3 +18,5 @@ html,body{margin:0;padding:0;background:#e6e6e6;color:#24211e;font-family:Ref2So
 html[data-embedded=true],html[data-embedded=true] body{background:white;overflow:hidden}
 html[data-embedded=true] .tools{display:none}
 html[data-embedded=true] .sheet:last-child{margin-bottom:0}
+.magic-appendix li{margin-block:1.4mm;break-inside:avoid;white-space:pre-wrap}
+@media print{.magic-appendix{break-before:page}.magic-appendix + .spell-appendix{break-before:page}}

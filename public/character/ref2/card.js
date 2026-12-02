@@ -154,33 +154,47 @@ if(source&&!permanent){
  const supported=new Set(all.map(f=>f.bind.replace(/_line\d+(?:_part\d+)?$/,'')));
  // Surface notes and newer fields that have no original cell instead of silently dropping them.
  const notes=['family_notes','henchmen','height_weight','hair_eyes','treasure_valuables','proficiencies','hp_current','move_loaded'];
- for(const key of notes)if(source.fields?.[key]&&!supported.has(key)&&key!=='hp_current'&&!(key==='move_loaded'&&source.fields.move_loaded===source.fields.move_base))unmapped.push(`${key} 无对应原版栏目，请另存附页；原始数据未改动。`);
+ for(const key of notes)if(source.fields?.[key]&&!supported.has(key)&&key!=='hp_current'&&!(key==='move_loaded'&&(source.fields.manual_movement!==true||source.fields.move_loaded===source.fields.move_base)))unmapped.push(`${key} 无对应原版栏目，请另存附页；原始数据未改动。`);
 
 }
 await document.fonts.load('9pt '+entryFont,'人物卡 ABC').catch(()=>{});await document.fonts.ready;await Promise.all([...document.images].map(img=>img.complete?Promise.resolve():new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=reject;})));
+const magicOverflow=[];
+function setPrintedLine(f,text){values[f.id]=text;document.getElementById(f.id).value=text;}
+function fitsLine(f,text){ctx.font=`${f.fontSize*96/72}px ${entryFont}`;return ctx.measureText(text).width<=(f.rect[2]-f.rect[0]-.8)*96/72;}
+function placeMagic(entries,targets){
+ const queue=[...targets];
+ for(const text of entries){
+  const index=queue.findIndex(f=>!values[f.id]&&fitsLine(f,text));
+  if(index<0)magicOverflow.push(text);else setPrintedLine(queue.splice(index,1)[0],text);
+ }
+}
+const magicEntries=source?.magicItems||[];
 if(source&&permanent){
- const possessions=all.filter(f=>f.id.startsWith('p3.line')&&f.rect[1]<240);
+ const possessions=all.filter(f=>f.id.startsWith('p3.line')&&f.rect[1]<240&&!Object.hasOwn(source.permanentNotes??{},f.id));
  const entries=(source.rows?.gear||[]).map(r=>r.values).filter(v=>v.item).map(v=>[v.item,v.quantity&&v.quantity!=='1'?`×${v.quantity}`:'',v.location].filter(Boolean).join(' · '));
  const events=all.filter(f=>f.id.startsWith('p4.line')&&f.rect[1]<580&&f.rect[2]-f.rect[0]>300);
  const notes=String(source.fields?.noteworthy_events||'').split(/\r?\n/).filter(Boolean);
  for(const [destinations,items,label] of [[possessions,entries,'物品'],[events,notes,'事件']]){
-  for(let i=0;i<Math.min(destinations.length,items.length);i++){
-   const id=destinations[i].id;values[id]=items[i];document.getElementById(id).value=items[i];
-  }
+  for(let i=0;i<Math.min(destinations.length,items.length);i++)setPrintedLine(destinations[i],items[i]);
   if(items.length>destinations.length)unmapped.push(`${label}超出原表行数，其余保留在自动人物卡。`);
  }
+ const extra=String(source.fields?.magic_items||'').split(/\r?\n/).filter(Boolean);
+ placeMagic([...magicEntries,...extra],possessions);
 }
 // Flow notes only through the original pre-existing writing rules. This changes
 // neither their number nor their geometry, and retains overflow explicitly.
 if(source){
  for(const base of ['reactionHonor','resistances','senses','detections','languages','move_special','special_attacks','ammunition_notes','magic_items','special_abilities','personality','history','noteworthy_events','coins','gems']){
   const targets=all.filter(f=>f.bind===base||f.bind.startsWith(base+'_line')).sort((a,b)=>a.rect[1]-b.rect[1]||a.rect[0]-b.rect[0]);if(!targets.length)continue;
+  if(base==='magic_items'&&permanent)continue;
+  if(base==='magic_items'){for(const f of targets)setPrintedLine(f,'');placeMagic(magicEntries,targets);}
   let text=String(source.fields?.[base]||'');
   if(base==='coins')text=['gp','sp','cp','ep','pp','dl_steel'].filter(k=>Number(source.fields?.[`coins_${k}`])).map(k=>`${source.fields[`coins_${k}`]} ${k}`).join('；');
   if(base==='gems')text=(source.rows?.valuables||[]).map(r=>[r.values.name,r.values.quantity,r.values.worth].filter(Boolean).join(' ')).join('\n');
   let remaining=[...text];
-  for(const f of targets){ctx.font=`${f.fontSize*96/72}px ${entryFont}`;const width=(f.rect[2]-f.rect[0]-.8)*96/72;let line='';while(remaining.length){const ch=remaining[0];if(ch==='\n'){remaining.shift();break;}if(ctx.measureText(line+ch).width>width+.1)break;line+=remaining.shift();}values[f.id]=line;document.getElementById(f.id).value=line;}
-  if(remaining.length)unmapped.push(`${base} 超过原表的 ${targets.length} 条填写横线，末尾内容请另附记录：${remaining.join('')}`);
+  for(const f of targets){if(base==='magic_items'&&values[f.id])continue;ctx.font=`${f.fontSize*96/72}px ${entryFont}`;const width=(f.rect[2]-f.rect[0]-.8)*96/72;let line='';while(remaining.length){const ch=remaining[0];if(ch==='\n'){remaining.shift();break;}if(ctx.measureText(line+ch).width>width+.1)break;line+=remaining.shift();}values[f.id]=line;document.getElementById(f.id).value=line;}
+  if(remaining.length&&base==='magic_items')magicOverflow.push(...remaining.join('').split(/\r?\n/).filter(Boolean));
+  else if(remaining.length)unmapped.push(`${base} 超过原表的 ${targets.length} 条填写横线，末尾内容请另附记录：${remaining.join('')}`);
  }
 }
 if(source&&permanent){
@@ -216,6 +230,11 @@ if(embedded){
 }
 const spells=source?.preparedSpells??[];
 const notes=source?.spellFields?.spellbook_notes??'';
+if(!embedded&&!spellsOnly&&magicOverflow.length){
+ const appendix=document.createElement('section');appendix.className='spell-appendix magic-appendix';
+ const heading=document.createElement('h2');heading.textContent='魔法物品 · 补充记录';appendix.append(heading);
+ const list=document.createElement('ul');for(const value of magicOverflow){const li=document.createElement('li');li.textContent=value;list.append(li);}appendix.append(list);$('#sheets').append(appendix);
+}
 if(!embedded&&(spellsOnly||(spells.length||notes))){
  const sheets=$('#sheets'), appendix=document.createElement('section');
  appendix.className='spell-appendix';
@@ -252,6 +271,17 @@ $('#download-pdf').onclick=async()=>{
   const [{PDFDocument},fontkit,template,fontBytes]=await Promise.all([script(assetBase+'pdf-lib.min.js','PDFLib'),script(assetBase+'fontkit.umd.min.js','fontkit'),fetch(`${style}-fillable.pdf`).then(r=>{if(!r.ok)throw Error('PDF 模板载入失败');return r.arrayBuffer();}),fetch(assetBase+'ref2-entry.ttf').then(r=>{if(!r.ok)throw Error('中文字体载入失败');return r.arrayBuffer();})]);
   const pdf=await PDFDocument.load(template);pdf.registerFontkit(fontkit);const font=await pdf.embedFont(fontBytes,{subset:false}),form=pdf.getForm();
   for(const f of all){if(f.type==='checkbox'){const field=form.getCheckBox(f.id);if(document.getElementById(f.id).checked)field.check();else field.uncheck();}else{const field=form.getTextField(f.id);field.setText(document.getElementById(f.id).value);field.setFontSize(Number(document.getElementById(f.id).dataset.printFontSize||f.fontSize));}}
+  if(magicOverflow.length){
+   let page,y;
+   const nextPage=()=>{page=pdf.addPage([210*72/25.4,297*72/25.4]);y=page.getHeight()-45;page.drawText('魔法物品 · 补充记录',{x:42,y,size:15,font});y-=26;};
+   nextPage();
+   for(const entry of magicOverflow){
+    let line='';
+    const draw=()=>{if(y<45)nextPage();page.drawText(line,{x:42,y,size:10,font});y-=15;};
+    for(const character of entry){if(font.widthOfTextAtSize(line+character,10)>page.getWidth()-84){draw();line='';}line+=character;}
+    if(line)draw();y-=4;
+   }
+  }
   form.updateFieldAppearances(font);const data=await pdf.save({updateFieldAppearances:false}),url=URL.createObjectURL(new Blob([data],{type:'application/pdf'})),a=document.createElement('a');a.href=url;a.download=style+'-中文人物表-已填写.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);$('#status').textContent='已生成精确 A4 PDF；填写数据和可编辑字段均已保留。可编辑 PDF 使用内嵌文楷。';
  }catch(error){$('#status').textContent=`PDF 生成失败：${error.message}。填写内容仍在，可导出数据备份。`;}
  finally{button.disabled=false;check();}
@@ -260,7 +290,7 @@ $('#zoom').onchange=e=>$('#sheets').style.setProperty('--preview',e.target.value
 $('#blank').onclick=()=>window.open('./?blank=1','_blank');
 if(params.has('blank')){for(const f of all){values[f.id]=f.type==='checkbox'?false:'';const c=document.getElementById(f.id);if(f.type==='checkbox')c.checked=false;else c.value='';}persistent=false;check();}
 $('#export').onclick=()=>{const blob=new Blob([JSON.stringify({format:`adnd1e-${style}-facsimile`,version:1,values},null,2)],{type:'application/json'});const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=style+'-人物表填写.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-$('#import').onchange=async e=>{try{const file=e.target.files?.[0];if(!file)return;const data=JSON.parse(await file.text());if(data.format!==`adnd1e-${style}-facsimile`||data.version!==1||!data.values||typeof data.values!=='object'||Array.isArray(data.values))throw Error('文件格式不符');migrateFields(data.values);for(const f of all)if(f.id in data.values&&!(typeof data.values[f.id]==='string'||typeof data.values[f.id]==='boolean'))throw Error('字段值格式不符');for(const f of all){values[f.id]=data.values[f.id]??'';const c=document.getElementById(f.id);if(f.type==='checkbox')c.checked=values[f.id]===true;else c.value=String(values[f.id]);}unmapped=[];source=null;persistent=false;check();$('#status').textContent='导入完成；检查后可保存。';}catch(err){$('#status').textContent=`导入失败：${err.message}。现有填写未改动。`;}};
+$('#import').onchange=async e=>{try{const file=e.target.files?.[0];if(!file)return;const data=JSON.parse(await file.text());if(data.format!==`adnd1e-${style}-facsimile`||data.version!==1||!data.values||typeof data.values!=='object'||Array.isArray(data.values))throw Error('文件格式不符');migrateFields(data.values);for(const f of all)if(f.id in data.values&&!(typeof data.values[f.id]==='string'||typeof data.values[f.id]==='boolean'))throw Error('字段值格式不符');for(const f of all){values[f.id]=data.values[f.id]??'';const c=document.getElementById(f.id);if(f.type==='checkbox')c.checked=values[f.id]===true;else c.value=String(values[f.id]);}unmapped=[];magicOverflow.length=0;document.querySelector('.magic-appendix')?.remove();source=null;persistent=false;check();$('#status').textContent='导入完成；检查后可保存。';}catch(err){$('#status').textContent=`导入失败：${err.message}。现有填写未改动。`;}};
 async function refreshFont(){
  await document.fonts.load('9pt '+entryFont,'人物卡 ABC').catch(()=>{});
  check();

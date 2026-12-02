@@ -2,6 +2,7 @@ import type {Item} from '../../schemas';
 import {blankRow,type Card} from './model';
 import {cardName} from './labels';
 import {acceptsItem} from './item-roles';
+import {magicWeight} from './magic-inventory';
 import {withOrdinaryWeight} from '../../utils/item-weight';
 export function resolveItem(catalog:readonly Item[],name:string){return catalog.find(i=>i.id===name)??catalog.find(i=>cardName(i.nameZh)===name||i.nameEn===name);}
 export function syncEquipped(card:Card,catalog:readonly Item[]){
@@ -23,12 +24,12 @@ export function selectAmmunition(card:Card,ids:string[],catalog:readonly Item[])
 }
 /** Gear is the physical inventory. Combat/ammunition views contribute only items absent from gear. */
 export function carriedItems(card:Card,catalog:readonly Item[]){
- const result:{item:Item;quantity:number}[]=[],owned=new Set<string>();
- for(const row of card.rows.gear){const item=resolveItem(catalog,row.values.itemId||row.values.item||'');if(item){owned.add(item.id);result.push({item,quantity:row.values.quantity?Math.max(0,Number(row.values.quantity)||0):1});}else if(row.values.autoSpellbook==='1'&&Number(row.values.bookWeightPounds)>0){const custom={id:row.values.itemId||row.id,nameZh:row.values.item||'法术书',nameEn:'Spellbook',category:'法术书',price:'',weight:`${row.values.bookWeightPounds}磅`,description:'',tags:[],source:[{book:'Unearthed Arcana p.79'}]} as Item;result.push({item:custom,quantity:1});}}
+ const result:{item:Item;quantity:number;weightOverride?:number}[]=[],owned=new Set<string>();
+ for(const row of card.rows.gear){const item=resolveItem(catalog,row.values.itemId||row.values.item||'');if(item){owned.add(item.id);result.push({item,weightOverride:magicWeight(item,row),quantity:row.values.quantity?Math.max(0,Number(row.values.quantity)||0):1});}else if(row.values.autoSpellbook==='1'&&Number(row.values.bookWeightPounds)>0){const custom={id:row.values.itemId||row.id,nameZh:row.values.item||'法术书',nameEn:'Spellbook',category:'法术书',price:'',weight:`${row.values.bookWeightPounds}磅`,description:'',tags:[],source:[{book:'Unearthed Arcana p.79'}]} as Item;result.push({item:custom,quantity:1});}}
  for(const row of card.rows.weapons){const item=resolveItem(catalog,row.values.name||'');if(item&&!owned.has(item.id)){owned.add(item.id);result.push({item,quantity:1});}}
  for(const row of card.rows.ammunition){const item=resolveItem(catalog,row.values.itemId||row.values.name||'');if(item&&!owned.has(item.id)){owned.add(item.id);result.push({item,quantity:Math.max(0,(Number(row.values.count)||0)-(Number(row.values.used)||0))});}}
  // A user-selected weapon model also applies when the same item is in gear.
- return result.map(entry=>({...entry,item:withOrdinaryWeight(entry.item,catalog,card.rows.weapons.find(row=>resolveItem(catalog,row.values.name||'')?.id===entry.item.id)?.values.base_weapon)}));
+ return result.map(entry=>({...entry,item:entry.weightOverride!==undefined?{...entry.item,weight:`${entry.weightOverride} lb`}:withOrdinaryWeight(entry.item,catalog,card.rows.weapons.find(row=>resolveItem(catalog,row.values.name||'')?.id===entry.item.id)?.values.base_weapon)}));
 }
 
 /** Spellbooks become carried gear only while a spell prepared from that volume remains prepared. */
